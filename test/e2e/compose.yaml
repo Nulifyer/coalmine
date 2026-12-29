@@ -1,0 +1,38 @@
+# Test stack for run.sh. The network uses a documentation range, so that test
+# clients have public addresses.
+name: coalmine-e2e
+services:
+  valkey:
+    image: ghcr.io/valkey-io/valkey:9-alpine
+    networks: [edge]
+  guard:
+    image: localhost/coalmine:test
+    environment:
+      VALKEY_URL: redis://valkey:6379/0
+    volumes:
+      - ${WORK:?}:/etc/coalmine:ro,z
+    depends_on: [valkey]
+    networks: [edge]
+  app:
+    image: docker.io/traefik/whoami:v1.11
+    networks: [edge]
+  traefik:
+    image: ghcr.io/traefik/traefik:3.8
+    command:
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+      - --entryPoints.webEx.address=:88
+      - --entryPoints.webEx.http.middlewares=coalmine@file
+      - --entryPoints.websecureEx.address=:448
+      - --entryPoints.websecureEx.http.tls=true
+      - --entryPoints.websecureEx.http.middlewares=coalmine@file
+    volumes:
+      - ./traefik.yaml:/etc/traefik/dynamic.yaml:ro,z
+    networks:
+      edge:
+        ipv4_address: 203.0.113.2
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 203.0.113.0/24
+          ip_range: 203.0.113.32/27

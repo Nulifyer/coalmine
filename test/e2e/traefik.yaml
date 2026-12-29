@@ -1,0 +1,21 @@
+http:
+  middlewares:
+    coalmine:
+      forwardAuth:
+        address: http://guard:8080/check
+        trustForwardHeader: false
+        authRequestHeaders: [User-Agent, Referer, Cf-Connecting-Ip, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest, Sec-Purpose]
+  routers:
+    app:
+      rule: PathPrefix(`/`)
+      entryPoints: [webEx, websecureEx]
+      service: app
+    app-tls:
+      rule: PathPrefix(`/`)
+      entryPoints: [websecureEx]
+      service: app
+      tls: {}
+  services:
+    app:
+      loadBalancer:
+        servers: [{ url: http://app:80 }]

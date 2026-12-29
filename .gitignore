@@ -1,0 +1,6 @@
+/coalmine
+*.test
+*.out
+# Access-log exports hold visitor addresses.
+*.jsonl
+.env

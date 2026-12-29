@@ -1,0 +1,5 @@
+.git
+.github
+*.jsonl
+cmd
+README.md

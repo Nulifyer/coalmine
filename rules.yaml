@@ -1,0 +1,140 @@
+# Coalmine rules. The guard reloads this file within 5 seconds of a change
+# and keeps the last good version if a change has a mistake.
+# Check a change first with: coalmine validate rules.yaml
+
+mode: observe # off | observe | enforce
+
+# A source that collects `threshold` points within `window` is banned. Each
+# further ban within `offence_memory` uses the next step of `ban_ladder`.
+window: 24h
+threshold: 10
+ban_ladder: [1h, 24h, 168h]
+offence_memory: 720h
+oversize_points: 5 # a path or query longer than 2,048 bytes
+
+known_hosts:
+  - nulteck.com
+  - www.nulteck.com
+  - immich.nulteck.com
+  - meet.nulteck.com
+  - lunchloxs.nulteck.com
+  - zettabytes.nulteck.com
+own_domain: nulteck.com
+
+# No rule applies to these sources.
+allow_cidrs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, fc00::/7, "fe80::/10", "::1/128"]
+allow_hostnames: [ddns.nulteck.com] # the home address, looked up every 5 minutes
+
+# Peers whose `proxy_header` holds the visitor's address: Cloudflare's published
+# ranges. The cf-only middleware and the Alloy config hold the same list.
+proxy_header: Cf-Connecting-Ip
+proxy_cidrs:
+  - 173.245.48.0/20
+  - 103.21.244.0/22
+  - 103.22.200.0/22
+  - 103.31.4.0/22
+  - 141.101.64.0/18
+  - 108.162.192.0/18
+  - 190.93.240.0/20
+  - 188.114.96.0/20
+  - 197.234.240.0/22
+  - 198.41.128.0/17
+  - 162.158.0.0/15
+  - 104.16.0.0/13
+  - 104.24.0.0/14
+  - 172.64.0.0/13
+  - 131.0.72.0/22
+  - 2400:cb00::/32
+  - 2606:4700::/32
+  - 2803:f800::/32
+  - 2405:b500::/32
+  - 2405:8100::/32
+  - 2a06:98c0::/29
+  - 2c0f:f248::/32
+
+# Patterns are Go regular expressions. They ignore case and match the decoded
+# path, with backslashes turned into slashes and repeated slashes removed.
+path_sets:
+  # Paths that no app here has and only scanners ask for. One request is a ban,
+  # so check a new entry against the real pages of every site first.
+  canary:
+    # secrets and keys
+    - ^/(.*/)?(\.env(\.[a-z0-9_-]+)*|\.aws/.*|\.ssh/.*|id_rsa|id_ed25519|terraform\.tfstate)$
+    - ^/(.*/)?(credentials\.(json|ya?ml)|secrets\.(json|ya?ml|env))$
+    # source control and editor files
+    - ^/(.*/)?(\.git/.*|\.git-credentials|\.svn/.*|\.hg/.*|\.vscode/.*|\.ds_store)$
+    # WordPress and PHP tools
+    - ^/(.*/)?(wp-(admin|login|content|includes|config).*|xmlrpc\.php|wlwmanifest\.xml)$
+    - ^/(.*/)?(phpmyadmin.*|pma/.*|adminer.*|phpinfo.*|vendor/phpunit.*|_ignition/.*)$
+    # VPN and mail gateways
+    - ^/(.*/)?(owa/.*|autodiscover/.*|ecp/.*|remote/login|global-protect/.*|dana-na/.*|sslvpn.*|\+cscoe\+/.*)$
+    # server consoles
+    - ^/(.*/)?(actuator(/.*)?|server-status|solr/.*|druid/.*|manager/html|jmx-console.*|wls-wsat/.*|mgmt/tm/.*)$
+    - ^/(.*/)?developmentserver/metadatauploader$
+    # routers and operating systems
+    - ^/(.*/)?(etc/passwd|proc/self/.*|cgi-bin/.*|boaform/.*|hnap1|setup\.cgi|userrpm/.*)$
+
+# Rules run in order. allow, block and ban end the evaluation; score and log do
+# not. A rule with `mode: observe` only reports, even when the file enforces.
+rules:
+  - id: blog-agents-page # a real page whose name looks like a dotfile
+    match: { host: [nulteck.com, www.nulteck.com], path: '^/projects/\.agents(/.*)?$' }
+    action: allow
+
+  # Another site can embed a canary address in its page. Its visitors did
+  # nothing wrong, so refuse the request without a ban.
+  - id: canary-embedded
+    match: { path_set: canary, header: { Sec-Fetch-Site: ^cross-site$ } }
+    action: block
+
+  # Browsers leave Sec-Fetch-Site out over plain HTTP.
+  - id: canary-http-browser
+    match: { path_set: canary, scheme: http, header: { User-Agent: ^Mozilla/ } }
+    action: block
+
+  - id: canary
+    match: { path_set: canary }
+    action: ban
+
+  - id: payload
+    match: { uri: '\.\./|\$\{|file://|/etc/passwd|<script|union[ +]select|allow_url_include|cgi\.force_redirect' }
+    action: ban
+
+  - id: unknown-host # the bare IP, or someone else's hostname
+    match: { host_known: false, host_in_own_domain: false }
+    action: score
+    points: 2
+
+  - id: probe-extension
+    match: { path: '^/(.*/)?[^/]*\.(php\d?|asp|aspx|jsp|cgi|action|do|sql|bak|old|tar|tgz|gz|rar|7z|zip)$' }
+    action: score
+    points: 5
+
+  - id: dotfile
+    match: { path: '^/(.*/)?\.[^/]+', not_path: '^/\.well-known/' }
+    action: score
+    points: 5
+
+  - id: odd-method
+    match: { not_method: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS] }
+    action: score
+    points: 5
+
+  - id: scanner-ua
+    match:
+      header:
+        User-Agent: zgrab|masscan|nuclei|nmap|l9explore|l9tcpid|rootevidence|censys|expanse|infrawatch|genomecrawler|internet-measurement|netsystemsresearch|shodan|nemesiis|wpscan|sqlmap|nikto|dirbuster|gobuster|ffuf
+    action: score
+    points: 5
+
+  # The guard cannot see whether a login worked, so this counts every attempt.
+  - id: login-attempts
+    mode: observe
+    match: { method: [POST], path: ^/(api/auth/login|users/login)$ }
+    action: score
+    points: 1
+
+  # Hostnames of LAN apps, tried from outside. A phone away from home does this.
+  - id: own-domain-guess
+    match: { host_known: false, host_in_own_domain: true }
+    action: log
